@@ -213,3 +213,21 @@ def test_collaborative_room_and_complexity_estimator(client: TestClient):
 
     assert "O(N^2)" in estimate_time_complexity("python", "for i in range(n):\n    for j in range(n):\n        pass")
     assert "O(N)" in estimate_time_complexity("python", TWO_SUM_PYTHON)
+
+
+def test_resolve_execution_backend_falls_back_when_sandbox_image_missing(monkeypatch):
+    from types import SimpleNamespace
+    from app.services import sandbox
+
+    monkeypatch.setattr(sandbox.shutil, "which", lambda _name: "/usr/bin/docker")
+    calls = []
+
+    def fake_run(cmd, **_kwargs):
+        calls.append(cmd)
+        if cmd[1] == "info":
+            return SimpleNamespace(returncode=0)
+        return SimpleNamespace(returncode=1)
+
+    monkeypatch.setattr(sandbox.subprocess, "run", fake_run)
+    assert sandbox.resolve_execution_backend("auto") == "local"
+    assert len(calls) == 2

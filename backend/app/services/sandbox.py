@@ -4,6 +4,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from typing import Optional
@@ -106,15 +107,26 @@ def validate_source_safety(language: str, source_code: str) -> Optional[str]:
 
 
 def resolve_execution_backend(requested_mode: str | None = None) -> str:
-    """Select 'docker' when configured and daemon is healthy, otherwise 'local'."""
-    mode = (requested_mode or get_settings().execution_mode).lower()
+    """Select 'docker' only when daemon is healthy and sandbox image exists, else 'local'."""
+    settings = get_settings()
+    mode = (requested_mode or settings.execution_mode).lower()
     if mode == "local":
         return "local"
     docker_bin = shutil.which("docker")
     if docker_bin:
         try:
-            probe = subprocess.run([docker_bin, "info"], capture_output=True, text=True, timeout=2)
-            if probe.returncode == 0:
+            daemon_ok = subprocess.run([docker_bin, "info"], capture_output=True, text=True, timeout=2).returncode == 0
+            image_ok = (
+                daemon_ok
+                and subprocess.run(
+                    [docker_bin, "image", "inspect", settings.sandbox_docker_image],
+                    capture_output=True,
+                    text=True,
+                    timeout=2,
+                ).returncode
+                == 0
+            )
+            if image_ok:
                 return "docker"
         except Exception:
             pass
@@ -125,7 +137,7 @@ def resolve_execution_backend(requested_mode: str | None = None) -> str:
 
 def _minimal_env() -> dict[str, str]:
     """Build a stripped subprocess environment without application secrets."""
-    allowed_keys = ("PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "JAVA_HOME")
+    allowed_keys = ("PATH", "LD_LIBRARY_PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "JAVA_HOME")
     return {key: os.environ[key] for key in allowed_keys if key in os.environ}
 
 
@@ -175,7 +187,7 @@ def _run_command(
             *cmd,
         )
     else:
-        resolved_exe = shutil.which(cmd[0]) or cmd[0]
+        resolved_exe = sys.executable if cmd[0] == "python" else (shutil.which(cmd[0]) or cmd[0])
         wrapped = (resolved_exe, *cmd[1:])
 
     start = time.perf_counter()
